@@ -14,7 +14,7 @@ import sounddevice as sd
 from parakeet_mlx import from_pretrained
 from parakeet_mlx.audio import get_logmel
 
-from app.proofread import proofread
+from private_whisper.proofread import proofread
 
 RATE = 16000
 

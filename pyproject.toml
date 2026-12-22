@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [tool.uv.build-backend]
-module-name = "app"
+module-name = "private_whisper"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]

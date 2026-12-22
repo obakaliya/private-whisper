@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = ["-m", "app.worker"]
+        process.arguments = ["-m", "private_whisper.worker"]
         process.currentDirectoryURL = URL(fileURLWithPath: repo)
 
         let input = Pipe()

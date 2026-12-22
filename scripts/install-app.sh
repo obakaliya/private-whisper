@@ -9,7 +9,7 @@ APP_EXECUTABLE="$APP_PATH/Contents/MacOS/PrivateWhisper"
 /bin/rm -rf "$APP_PATH"
 mkdir -p "$APP_PATH/Contents/MacOS"
 mkdir -p "$APP_PATH/Contents/Resources"
-cp "$REPO_DIR/assets/AppIcon.icns" "$APP_PATH/Contents/Resources/AppIcon.icns"
+cp "$REPO_DIR/assets/icons/AppIcon.icns" "$APP_PATH/Contents/Resources/AppIcon.icns"
 
 cat > "$APP_PATH/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -49,7 +49,7 @@ swiftc \
     -framework AppKit \
     -framework ApplicationServices \
     -framework CoreGraphics \
-    "$REPO_DIR/native/PrivateWhisperApp.swift" \
+    "$REPO_DIR/macos/PrivateWhisper/PrivateWhisperApp.swift" \
     -o "$APP_EXECUTABLE"
 
 chmod +x "$APP_EXECUTABLE"

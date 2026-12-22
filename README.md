@@ -117,17 +117,33 @@ active application.
 ## Project Structure
 
 ```text
-src/app/
+src/private_whisper/
   worker.py      Microphone capture and transcription worker
   proofread.py   Local ONNX grammar correction and change guard
-native/
+  __main__.py    Worker module entry point
+macos/PrivateWhisper/
   PrivateWhisperApp.swift  Native menu-bar app and recording menu
+assets/icons/
+  AppIcon.icns
+  app-icon.svg
+tests/
+  test_proofread.py
 models/grammar/  Bundled grammar ONNX models and tokenizer
 scripts/          Native app builder and installer
 pyproject.toml  Project metadata and dependencies
 ```
 
 ## Development
+
+Common project tasks:
+
+```bash
+make setup
+make test
+make build
+make run
+make clean
+```
 
 Rebuild and launch the app directly:
 
