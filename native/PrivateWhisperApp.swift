@@ -192,6 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         setMenuIcon("record.circle")
         stateMenuItem?.title = "Listening"
+        startItem?.isHidden = true
+        stopItem?.isHidden = false
         sendToWorker("START")
     }
 
