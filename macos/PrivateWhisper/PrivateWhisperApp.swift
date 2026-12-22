@@ -17,30 +17,58 @@ private extension String {
     }
 }
 
-private func rightOptionTapCallback(
+private func optionKeyTapCallback(
     proxy: CGEventTapProxy,
     type: CGEventType,
     event: CGEvent,
     refcon: UnsafeMutableRawPointer?
 ) -> Unmanaged<CGEvent>? {
-    guard let refcon, type == .flagsChanged else {
+    guard let refcon else {
         return Unmanaged.passUnretained(event)
     }
     let app = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
-    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-    guard keyCode == 61 else {
+
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        "EVENT TAP DISABLED: \(type.rawValue)\n".appendLineToURL(
+            fileURL: URL(fileURLWithPath: "/tmp/private-whisper-hotkey.log")
+        )
+        if let eventTap = app.eventTap {
+            CGEvent.tapEnable(tap: eventTap, enable: true)
+        }
         return Unmanaged.passUnretained(event)
     }
-    "keyCode=\(keyCode) flags=\(event.flags.rawValue)\n".appendLineToURL(
+
+    guard type == .flagsChanged else {
+        return Unmanaged.passUnretained(event)
+    }
+
+    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+    let flags = event.flags.rawValue
+    "FLAGS_CHANGED keyCode=\(keyCode) flags=\(flags)\n".appendLineToURL(
         fileURL: URL(fileURLWithPath: "/tmp/private-whisper-hotkey.log")
     )
+
+    guard keyCode == 58 || keyCode == 61 else {
+        return Unmanaged.passUnretained(event)
+    }
     let held = event.flags.contains(.maskAlternate)
-    if held && !app.rightOptionHeld {
-        app.rightOptionHeld = true
-        app.startRecordingFromHotkey()
-    } else if !held && app.rightOptionHeld {
-        app.rightOptionHeld = false
-        app.stopRecordingFromHotkey()
+    if held {
+        let wasEmpty = app.heldOptionKeyCodes.isEmpty
+        app.heldOptionKeyCodes.insert(keyCode)
+        guard wasEmpty else {
+            return Unmanaged.passUnretained(event)
+        }
+        DispatchQueue.main.async {
+            app.startRecordingFromHotkey()
+        }
+    } else {
+        app.heldOptionKeyCodes.remove(keyCode)
+        guard app.heldOptionKeyCodes.isEmpty else {
+            return Unmanaged.passUnretained(event)
+        }
+        DispatchQueue.main.async {
+            app.stopRecordingFromHotkey()
+        }
     }
     return Unmanaged.passUnretained(event)
 }
@@ -53,9 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var startItem: NSMenuItem?
     var stopItem: NSMenuItem?
     var stateMenuItem: NSMenuItem?
-    var rightOptionHeld = false
+    var heldOptionKeyCodes: Set<Int64> = []
     var eventTap: CFMachPort?
     var runLoopSource: CFRunLoopSource?
+    var eventTapRetryTimer: Timer?
 
     func setMenuIcon(_ name: String) {
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: "Private Whisper") else { return }
@@ -93,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         "Allow Private Whisper to use the microphone in System Settings > Privacy & Security > Microphone."
                     )
                 }
-                self.startRightOptionMonitor()
+                self.startOptionKeyMonitor()
             }
         }
     }
@@ -105,7 +134,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = CGRequestListenEventAccess()
     }
 
-    func startRightOptionMonitor() {
+    func startOptionKeyMonitor() {
+        let logURL = URL(fileURLWithPath: "/tmp/private-whisper-hotkey.log")
+        "STARTING EVENT TAP\n".appendLineToURL(fileURL: logURL)
+        let listenAccess = CGPreflightListenEventAccess()
+        "LISTEN EVENT ACCESS PREFLIGHT=\(listenAccess)\n".appendLineToURL(fileURL: logURL)
+        if !listenAccess {
+            let requested = CGRequestListenEventAccess()
+            "LISTEN EVENT ACCESS REQUESTED=\(requested)\n".appendLineToURL(fileURL: logURL)
+        }
+
         let mask = 1 << CGEventType.flagsChanged.rawValue
         let userInfo = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
         eventTap = CGEvent.tapCreate(
@@ -113,27 +151,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             place: .headInsertEventTap,
             options: .defaultTap,
             eventsOfInterest: CGEventMask(mask),
-            callback: rightOptionTapCallback,
+            callback: optionKeyTapCallback,
             userInfo: userInfo
         )
         guard let eventTap else {
-            DispatchQueue.main.async {
+            "EVENT TAP CREATION FAILED\n".appendLineToURL(fileURL: logURL)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 self.stateMenuItem?.title = "Enable Input Monitoring"
+                if self.eventTapRetryTimer == nil {
+                    self.eventTapRetryTimer = Timer.scheduledTimer(
+                        withTimeInterval: 2,
+                        repeats: true
+                    ) { [weak self] _ in
+                        guard let self, self.eventTap == nil else {
+                            self?.eventTapRetryTimer?.invalidate()
+                            self?.eventTapRetryTimer = nil
+                            return
+                        }
+                        self.startOptionKeyMonitor()
+                    }
+                }
             }
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
             return
         }
+        "EVENT TAP CREATED SUCCESSFULLY\n".appendLineToURL(fileURL: logURL)
+        eventTapRetryTimer?.invalidate()
+        eventTapRetryTimer = nil
         runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
         if let runLoopSource {
             CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
             CGEvent.tapEnable(tap: eventTap, enable: true)
+            "EVENT TAP ENABLED\n".appendLineToURL(fileURL: logURL)
         }
     }
 
 
     func startWorker() {
         let repo = ProcessInfo.processInfo.environment["PRIVATE_WHISPER_REPO"]
-            ?? "/Users/uvaishbakaliya/Documents/code_base/private_whisper"
+            ?? NSHomeDirectory() + "/.local/share/private_whisper"
         let python = repo + "/.venv/bin/python"
 
         let process = Process()

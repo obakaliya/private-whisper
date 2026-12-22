@@ -12,6 +12,7 @@ model applies conservative, safety-checked corrections.
 ## Features
 
 - Persistent native macOS menu-bar app
+- Hold either Option key to record and release to stop
 - Manual menu recording with Start and Stop & Save actions
 - Automatic transcription after Stop & Save
 - Live finalized-text insertion as audio is processed
@@ -68,16 +69,17 @@ The first run may take longer while
 Once the Private Whisper menu-bar icon appears:
 
 1. Place the cursor in a text field.
-2. Choose **Start Recording**.
+2. Hold either the left or right Option key.
 3. Speak.
-4. Choose **Stop & Save**.
+4. Release Option to stop and transcribe.
 
 The finalized transcription is inserted into the active app as it becomes ready.
 Recordings shorter than 0.3 seconds are ignored.
 
 The menu-bar icon changes to a recording symbol while recording.
 
-Use the menu controls to start and stop. Recordings are stored under:
+You can also use the menu controls to start and stop manually. Recordings are
+stored under:
 
 ```text
 ~/Documents/PrivateWhisper/Recordings
@@ -113,6 +115,9 @@ when macOS prompts for it.
 
 Allow Accessibility access so the app can insert transcribed text into the
 active application.
+
+Allow Input Monitoring access for Private Whisper so it can detect the left
+and right Option keys.
 
 ## Project Structure
 
