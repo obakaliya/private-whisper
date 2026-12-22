@@ -84,8 +84,8 @@ def main():
         if wav_file is not None:
             wav_file.close()
             wav_file = None
-        text = live_text.strip()
-        if not text and wav_path is not None:
+        text = ""
+        if wav_path is not None:
             try:
                 mel = get_logmel(
                     mx.array(np.frombuffer(
@@ -98,7 +98,8 @@ def main():
                 text = proofread(text)
             except Exception as exc:
                 emit({"type": "status", "text": f"Final transcription failed: {exc}"})
-        text = proofread(text)
+        if not text:
+            text = proofread(live_text.strip())
         if text:
             emit({
                 "type": "final",
@@ -169,10 +170,10 @@ def main():
                     streaming.add_audio(mx.array(live_audio_buffer))
                     mx.eval()
                     live_audio_buffer = np.zeros(0, dtype=np.float32)
-                    finalized = " ".join(
-                        token.text.strip()
+                    finalized = "".join(
+                        token.text
                         for token in streaming.finalized_tokens
-                        if token.text.strip()
+                        if token.text
                     ).strip()
                     if finalized and len(finalized) > len(live_text):
                         new_text = finalized[len(live_text):]
