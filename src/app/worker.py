@@ -99,8 +99,12 @@ def main():
             except Exception as exc:
                 emit({"type": "status", "text": f"Final transcription failed: {exc}"})
         text = proofread(text)
-        if text and not live_text:
-            emit({"type": "final", "text": text + " "})
+        if text:
+            emit({
+                "type": "final",
+                "text": text + " ",
+                "replace": live_text,
+            })
         if text_path is not None:
             text_path.write_text(text + ("\n" if text else ""), encoding="utf-8")
         emit({

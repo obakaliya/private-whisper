@@ -3,6 +3,48 @@ import ApplicationServices
 import AVFoundation
 import Foundation
 
+private extension String {
+    func appendLineToURL(fileURL: URL) {
+        guard let data = (self + "\n").data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: fileURL.path),
+           let handle = try? FileHandle(forWritingTo: fileURL) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            try? data.write(to: fileURL)
+        }
+    }
+}
+
+private func rightOptionTapCallback(
+    proxy: CGEventTapProxy,
+    type: CGEventType,
+    event: CGEvent,
+    refcon: UnsafeMutableRawPointer?
+) -> Unmanaged<CGEvent>? {
+    guard let refcon, type == .flagsChanged else {
+        return Unmanaged.passUnretained(event)
+    }
+    let app = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
+    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+    guard keyCode == 61 else {
+        return Unmanaged.passUnretained(event)
+    }
+    "keyCode=\(keyCode) flags=\(event.flags.rawValue)\n".appendLineToURL(
+        fileURL: URL(fileURLWithPath: "/tmp/private-whisper-hotkey.log")
+    )
+    let held = event.flags.contains(.maskAlternate)
+    if held && !app.rightOptionHeld {
+        app.rightOptionHeld = true
+        app.startRecordingFromHotkey()
+    } else if !held && app.rightOptionHeld {
+        app.rightOptionHeld = false
+        app.stopRecordingFromHotkey()
+    }
+    return Unmanaged.passUnretained(event)
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     var worker: Process?
@@ -10,6 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var targetPID: pid_t?
     var startItem: NSMenuItem?
     var stopItem: NSMenuItem?
+    var stateMenuItem: NSMenuItem?
+    var rightOptionHeld = false
+    var eventTap: CFMachPort?
+    var runLoopSource: CFRunLoopSource?
 
     func setMenuIcon(_ name: String) {
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: "Private Whisper") else { return }
@@ -23,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setMenuIcon("waveform")
 
         let menu = NSMenu()
+        stateMenuItem = NSMenuItem(title: "Idle", action: nil, keyEquivalent: "")
+        menu.addItem(stateMenuItem!)
+        menu.addItem(NSMenuItem.separator())
         startItem = NSMenuItem(title: "Start Recording", action: #selector(startRecordingFromMenu), keyEquivalent: "")
         stopItem = NSMenuItem(title: "Stop & Save", action: #selector(stopRecordingFromMenu), keyEquivalent: "")
         menu.addItem(startItem!)
@@ -44,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         "Allow Private Whisper to use the microphone in System Settings > Privacy & Security > Microphone."
                     )
                 }
+                self.startRightOptionMonitor()
             }
         }
     }
@@ -53,6 +103,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let options = [promptKey: true] as CFDictionary
         AXIsProcessTrustedWithOptions(options)
         _ = CGRequestListenEventAccess()
+    }
+
+    func startRightOptionMonitor() {
+        let mask = 1 << CGEventType.flagsChanged.rawValue
+        let userInfo = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
+        eventTap = CGEvent.tapCreate(
+            tap: .cghidEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: CGEventMask(mask),
+            callback: rightOptionTapCallback,
+            userInfo: userInfo
+        )
+        guard let eventTap else {
+            DispatchQueue.main.async {
+                self.stateMenuItem?.title = "Enable Input Monitoring"
+            }
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+            return
+        }
+        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
+        if let runLoopSource {
+            CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+            CGEvent.tapEnable(tap: eventTap, enable: true)
+        }
     }
 
 
@@ -103,11 +178,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func startRecordingFromMenu() {
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         setMenuIcon("record.circle")
+        stateMenuItem?.title = "Listening"
         sendToWorker("START")
     }
 
     @objc func stopRecordingFromMenu() {
-        setMenuIcon("waveform")
+        setMenuIcon("ellipsis.circle")
+        stateMenuItem?.title = "Processing"
+        sendToWorker("STOP")
+    }
+
+    func startRecordingFromHotkey() {
+        targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        setMenuIcon("record.circle")
+        stateMenuItem?.title = "Listening"
+        sendToWorker("START")
+    }
+
+    func stopRecordingFromHotkey() {
+        setMenuIcon("ellipsis.circle")
+        stateMenuItem?.title = "Processing"
         sendToWorker("STOP")
     }
 
@@ -119,19 +209,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             if type == "ready" {
                 self.setMenuIcon("waveform")
+                self.stateMenuItem?.title = "Idle"
             } else if type == "status", let text = message["text"] as? String {
                 self.setMenuIcon(text == "Recording" ? "record.circle" : "waveform")
                 self.startItem?.isHidden = text == "Recording"
                 self.stopItem?.isHidden = text != "Recording"
+                self.stateMenuItem?.title = text == "Recording" ? "Listening" : "Idle"
             } else if type == "partial", let text = message["text"] as? String {
                 self.insertText(text)
             } else if type == "final", let text = message["text"] as? String {
-                self.insertText(text)
+                let replace = message["replace"] as? String
+                self.insertFinalText(text, replaceWith: replace)
             } else if type == "text", let text = message["text"] as? String {
                 self.insertText(text)
                 self.setMenuIcon("waveform")
             } else if type == "session", let wav = message["wav"] as? String {
                 print("Private Whisper saved:", wav)
+                self.setMenuIcon("checkmark.circle")
+                self.stateMenuItem?.title = "Saved"
+                self.startItem?.isHidden = false
+                self.stopItem?.isHidden = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    self.setMenuIcon("waveform")
+                    self.stateMenuItem?.title = "Idle"
+                }
             }
         }
     }
@@ -142,17 +243,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(url)
     }
 
-    func startRecordingWithHotkey() {
-        targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        setMenuIcon("record.circle")
-        sendToWorker("START")
-    }
-
-    func stopRecordingWithHotkey() {
-        setMenuIcon("waveform")
-        sendToWorker("STOP")
-    }
-
     func insertText(_ text: String) {
         if !AXIsProcessTrusted() {
             requestAccessibilityTrust()
@@ -161,17 +251,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let targetPID,
            let app = NSRunningApplication(processIdentifier: targetPID) {
             app.activate(options: [])
-            Thread.sleep(forTimeInterval: 0.35)
+            Thread.sleep(forTimeInterval: 0.15)
         }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
 
-        Array(text.utf16).withUnsafeBufferPointer { buffer in
-            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                  let address = buffer.baseAddress else { return }
-            down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: address)
-            down.post(tap: .cghidEventTap)
-            guard let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return }
-            up.post(tap: .cghidEventTap)
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false) else { return }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+    }
+
+    func insertFinalText(_ text: String, replaceWith oldText: String?) {
+        if let oldText, !oldText.isEmpty {
+            for _ in oldText {
+                guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 51, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: 51, keyDown: false) else { continue }
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+            }
         }
+        insertText(text)
     }
 
     func presentAlert(_ title: String, _ message: String) {
