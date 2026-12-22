@@ -1,7 +1,7 @@
 [project]
 name = "private-whisper"
 version = "0.1.0"
-description = "Add your description here"
+description = "Local macOS push-to-talk dictation and proofreading"
 readme = "README.md"
 authors = [
     { name = "Owais Bakaliya", email = "xxx@gmail.com" }
@@ -11,13 +11,9 @@ dependencies = [
     "numpy>=2.5.5",
     "onnxruntime>=1.32.0",
     "parakeet-mlx>=0.8.2",
-    "pynput>=1.8.2",
     "sounddevice>=0.5.6",
     "tokenizers<1",
 ]
-
-[project.scripts]
-private-whisper = "app.main:main"
 
 [tool.uv.build-backend]
 module-name = "app"
